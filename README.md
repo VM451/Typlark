@@ -47,7 +47,7 @@ cd Typlark
 cargo install --path .
 ```
 
-Verify: `typlark --version` should print `typlark 0.1.0`.
+Verify: `typlark --version` should print `typlark 0.1.1`.
 
 ## Zed setup
 

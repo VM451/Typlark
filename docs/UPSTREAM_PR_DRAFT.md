@@ -27,13 +27,13 @@ server and browser lifecycle. See Typlark docs/DECISIONS.md Q0.
   {
     "label": "Typst: Open Preview",
     "command": "typlark",
-    "args": ["preview", "$ZED_FILE"],
+    "args": ["preview", "\"$ZED_FILE\""],
     "reveal": "never"
   },
   {
     "label": "Typst: Stop Preview",
     "command": "typlark",
-    "args": ["stop", "$ZED_FILE"],
+    "args": ["stop", "\"$ZED_FILE\""],
     "reveal": "never",
     "hide": "always"
   }
@@ -41,7 +41,8 @@ server and browser lifecycle. See Typlark docs/DECISIONS.md Q0.
 ```
 
 Notes for the PR body:
-- `typlark` must be installed (`cargo install typlark`); without it the task
+- `typlark` must be installed (`cargo install typlark`, or
+  `cargo install --git https://github.com/VM451/Typlark`); without it the task
   fails with a clear shell error naming the missing command.
 - `$ZED_FILE` is absolute; quoting matches the existing Export/Watch style.
 - Preview updates follow saves (tinymist file watcher); recommend Zed autosave
