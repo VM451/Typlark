@@ -11,6 +11,8 @@ pub struct PreviewEntry {
     pub pid: u32,
     pub url: String,
     pub started_unix: u64,
+    #[serde(default)]
+    pub partial_rendering: Option<bool>,
 }
 
 pub fn registry_dir() -> PathBuf {
@@ -130,6 +132,7 @@ mod tests {
                 pid: 2_147_483_646, // positive, unallocatable
                 url: String::new(),
                 started_unix: 1,
+                partial_rendering: Some(true),
             },
         )
         .unwrap();
@@ -138,6 +141,13 @@ mod tests {
         assert!(!lock.is_file());
         std::env::remove_var("TYPLARK_REGISTRY");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn deserializes_legacy_entry_without_partial_rendering() {
+        let json = r#"{"file":"/x/a.typ","pid":1,"url":"","started_unix":1}"#;
+        let entry: PreviewEntry = serde_json::from_str(json).unwrap();
+        assert_eq!(entry.partial_rendering, None);
     }
 
     #[test]

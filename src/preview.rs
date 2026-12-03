@@ -28,20 +28,29 @@ pub fn run_preview(req: &PreviewRequest) -> Result<(), TyplarkError> {
     // Reuse: a live preview for this file already runs (AC-06).
     if let Some(entry) = load_entry(&lock) {
         if pid_alive(entry.pid) {
-            if entry.url.is_empty() {
-                println!("Preview is starting for {} (pid {}).", canonical, entry.pid);
-            } else {
-                println!(
-                    "Preview already running at {} (pid {}).",
-                    entry.url, entry.pid
-                );
-                if req.open_browser {
-                    open_browser_best_effort(&entry.url);
+            if entry.partial_rendering == Some(req.partial_rendering) {
+                if entry.url.is_empty() {
+                    println!("Preview is starting for {} (pid {}).", canonical, entry.pid);
+                } else {
+                    println!(
+                        "Preview already running at {} (pid {}).",
+                        entry.url, entry.pid
+                    );
+                    if req.open_browser {
+                        open_browser_best_effort(&entry.url);
+                    }
                 }
+                return Ok(());
             }
-            return Ok(());
+            eprintln!(
+                "typlark: restarting preview (pid {}) to apply partial_rendering={}",
+                entry.pid, req.partial_rendering
+            );
+            remove_entry(&lock);
+            terminate_pid(entry.pid);
+        } else {
+            remove_entry(&lock); // stale lock: previous run died uncleanly; reaped here.
         }
-        remove_entry(&lock); // stale lock: previous run died uncleanly; reaped here.
     }
 
     // Single-instance guard: tinymist v0.15.12 `preview` binds FIXED ports
@@ -167,6 +176,7 @@ fn supervise_once(
             pid,
             url: String::new(),
             started_unix: now_unix(),
+            partial_rendering: Some(req.partial_rendering),
         },
     )
     .map_err(TyplarkError::Other)?;
@@ -226,6 +236,7 @@ fn supervise_once(
                     pid,
                     url: url.clone(),
                     started_unix: now_unix(),
+                    partial_rendering: Some(req.partial_rendering),
                 },
             )
             .map_err(TyplarkError::Other)?;
@@ -260,7 +271,9 @@ fn supervise_once(
                         early_log.push('\n');
                     }
                 }
-                if stop_flag.load(Ordering::SeqCst) || load_entry(lock).is_none() {
+                if stop_flag.load(Ordering::SeqCst)
+                    || !load_entry(lock).is_some_and(|e| e.pid == pid)
+                {
                     return Ok(RunOutcome::IntentionalStop);
                 }
                 if status.success() {
