@@ -1,10 +1,12 @@
 [package]
 name = "typlark"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Live Typst preview launcher for Zed (pin-aware tinymist driver)"
 license = "MIT"
 repository = "https://github.com/VM451/Typlark"
+readme = "README.md"
+homepage = "https://github.com/VM451/Typlark"
 keywords = ["typst", "tinymist", "zed", "preview"]
 categories = ["command-line-utilities"]
 
