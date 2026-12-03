@@ -72,3 +72,20 @@ TYPLARK_TEST_TINYMIST=/tmp/tinymist-pin/tinymist cargo test  # with real-server 
 - Headless Chrome real-time screenshot captures rendered pixels once warm
   (4.7 KB blank cold → 118 KB rendered); `--virtual-time-budget` freezes too
   early and must NOT be used.
+
+## Perf probe (3 Dec 2026): scroll smoothness
+Symptom: laggy navigation in the browser preview on a large document.
+Measured headless-Chrome scroll FPS over a full top-to-bottom pass:
+- Default flags on a real-world doc: 2.8 fps, 7/9 frames over 50 ms, 194 MB page DOM.
+- Same protocol on a 7-page image-heavy synthetic doc: 60.4 fps either way,
+  but `--partial-rendering true` cut the live DOM from 4.5 MB to 76 KB (~58x).
+Root cause: without partial rendering tinymist ships the whole document to the
+page; huge DOMs tank frame rate. Fix: pass `--partial-rendering true` by
+default (`preview.partial_rendering`, config-overridable). Verified by the full
+test suite incl. the real-server pixel tests through the new default path.
+
+## Scroll benchmark (3 Dec 2026): full protocol in docs/BENCHMARK.md
+Headless-Chrome scroll FPS, fresh server per config, 3 runs each: fifty.typ
+default 13.5–16 fps vs partial 58–60.7 fps (DOM 3.2 MB → 162 KB); code.typ
+default 5.5–6.8 fps vs partial 34.6–58.3 fps (DOM 14.3 MB → 347 KB).
+Shipped as the default (`preview.partial_rendering`, config-overridable).
