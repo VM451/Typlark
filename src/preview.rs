@@ -8,8 +8,7 @@ use crate::registry::{
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub struct PreviewRequest {
@@ -27,29 +26,38 @@ pub fn run_preview(req: &PreviewRequest) -> Result<(), TyplarkError> {
 
     // Reuse: a live preview for this file already runs (AC-06).
     if let Some(entry) = load_entry(&lock) {
-        if pid_alive(entry.pid) {
-            if entry.partial_rendering == Some(req.partial_rendering) {
-                if entry.url.is_empty() {
-                    println!("Preview is starting for {} (pid {}).", canonical, entry.pid);
+        if pid_alive(entry.pid) && entry.partial_rendering == Some(req.partial_rendering) {
+            // A supervisor torn down by a concurrent run may still hold the lock briefly; let it settle.
+            std::thread::sleep(Duration::from_millis(150));
+            let live = load_entry(&lock).filter(|fresh| {
+                fresh.pid == entry.pid
+                    && pid_alive(fresh.pid)
+                    && fresh.supervisor_pid.is_none_or(pid_alive)
+            });
+            if let Some(live) = live {
+                if live.url.is_empty() {
+                    println!("Preview is starting for {} (pid {}).", canonical, live.pid);
                 } else {
                     println!(
                         "Preview already running at {} (pid {}).",
-                        entry.url, entry.pid
+                        live.url, live.pid
                     );
                     if req.open_browser {
-                        open_browser_best_effort(&entry.url);
+                        open_browser_best_effort(&live.url);
                     }
                 }
                 return Ok(());
             }
+        } else if pid_alive(entry.pid) {
             eprintln!(
                 "typlark: restarting preview (pid {}) to apply partial_rendering={}",
                 entry.pid, req.partial_rendering
             );
-            remove_entry(&lock);
+        }
+        // Lock goes first so the dying supervisor sees it as intentional, not a crash to restart.
+        remove_entry_if_owned(&lock, entry.pid);
+        if pid_alive(entry.pid) {
             terminate_pid(entry.pid);
-        } else {
-            remove_entry(&lock); // stale lock: previous run died uncleanly; reaped here.
         }
     }
 
@@ -66,24 +74,26 @@ pub fn run_preview(req: &PreviewRequest) -> Result<(), TyplarkError> {
         }
     }
 
-    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
     {
-        let flag = stop_flag.clone();
+        let handler_stop = stop.clone();
         let _ = ctrlc::set_handler(move || {
-            flag.store(true, Ordering::SeqCst);
+            if let Ok(mut g) = handler_stop.0.lock() {
+                *g = true;
+            }
+            handler_stop.1.notify_all();
         });
     }
 
     let mut restarts: u32 = 0;
     loop {
-        if stop_flag.load(Ordering::SeqCst) {
-            remove_entry(&lock);
+        if is_stopped(&stop) {
             return Ok(());
         }
-        let outcome = supervise_once(req, &canonical, &lock, &stop_flag)?;
+        let outcome = supervise_once(req, &canonical, &lock, &stop)?;
         match outcome {
             RunOutcome::Stopped => {
-                remove_entry(&lock);
+                // supervise_once already removed its own lock.
                 return Ok(());
             }
             RunOutcome::ExitedClean => {
@@ -165,7 +175,7 @@ fn supervise_once(
     req: &PreviewRequest,
     canonical: &str,
     lock: &Path,
-    stop_flag: &AtomicBool,
+    stop: &(Mutex<bool>, Condvar),
 ) -> Result<RunOutcome, TyplarkError> {
     let mut child = spawn_tinymist(req, canonical)?;
     let pid = child.id();
@@ -177,6 +187,7 @@ fn supervise_once(
             url: String::new(),
             started_unix: now_unix(),
             partial_rendering: Some(req.partial_rendering),
+            supervisor_pid: Some(std::process::id()),
         },
     )
     .map_err(TyplarkError::Other)?;
@@ -203,7 +214,8 @@ fn supervise_once(
     let url_timeout = Duration::from_secs(60);
 
     loop {
-        if stop_flag.load(Ordering::SeqCst) {
+        if is_stopped(stop) {
+            remove_entry_if_owned(lock, pid);
             kill_child(&mut child);
             let _ = child.wait();
             return Ok(RunOutcome::Stopped);
@@ -237,6 +249,7 @@ fn supervise_once(
                     url: url.clone(),
                     started_unix: now_unix(),
                     partial_rendering: Some(req.partial_rendering),
+                    supervisor_pid: Some(std::process::id()),
                 },
             )
             .map_err(TyplarkError::Other)?;
@@ -251,6 +264,7 @@ fn supervise_once(
                 }
             }
         } else if url.is_empty() && start.elapsed() > url_timeout {
+            remove_entry_if_owned(lock, pid);
             kill_child(&mut child);
             let _ = child.wait();
             return Err(TyplarkError::Other(
@@ -261,7 +275,9 @@ fn supervise_once(
             .try_wait()
             .map_err(|e| TyplarkError::Other(format!("wait: {e}")))?
         {
-            None => std::thread::sleep(Duration::from_millis(150)),
+            None => {
+                let _ = wait_or_stop(stop, Duration::from_millis(150));
+            }
             Some(status) => {
                 // Drain remaining lines for the failure sample.
                 while let Ok(line) = rx.try_recv() {
@@ -271,9 +287,7 @@ fn supervise_once(
                         early_log.push('\n');
                     }
                 }
-                if stop_flag.load(Ordering::SeqCst)
-                    || !load_entry(lock).is_some_and(|e| e.pid == pid)
-                {
+                if is_stopped(stop) || !load_entry(lock).is_some_and(|e| e.pid == pid) {
                     return Ok(RunOutcome::IntentionalStop);
                 }
                 if status.success() {
@@ -341,6 +355,31 @@ fn spawn_tinymist(req: &PreviewRequest, canonical: &str) -> Result<Child, Typlar
 fn kill_child(child: &mut Child) {
     // Best effort; the process may already be gone.
     let _ = child.kill();
+}
+
+fn is_stopped(stop: &(Mutex<bool>, Condvar)) -> bool {
+    stop.0.lock().map(|g| *g).unwrap_or(false)
+}
+
+fn wait_or_stop(stop: &(Mutex<bool>, Condvar), dur: Duration) -> bool {
+    let Ok(guard) = stop.0.lock() else {
+        std::thread::sleep(dur);
+        return false;
+    };
+    if *guard {
+        return true;
+    }
+    match stop.1.wait_timeout(guard, dur) {
+        Ok((g, _)) => *g,
+        Err(_) => false,
+    }
+}
+
+/// Remove the lock only if this supervisor still owns it (a newer run may have replaced it).
+fn remove_entry_if_owned(lock: &Path, pid: u32) {
+    if load_entry(lock).is_some_and(|e| e.pid == pid) {
+        remove_entry(lock);
+    }
 }
 
 /// Extract the user-facing preview URL from tinymist log lines.

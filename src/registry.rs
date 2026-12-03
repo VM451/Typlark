@@ -13,6 +13,8 @@ pub struct PreviewEntry {
     pub started_unix: u64,
     #[serde(default)]
     pub partial_rendering: Option<bool>,
+    #[serde(default)]
+    pub supervisor_pid: Option<u32>,
 }
 
 pub fn registry_dir() -> PathBuf {
@@ -133,6 +135,7 @@ mod tests {
                 url: String::new(),
                 started_unix: 1,
                 partial_rendering: Some(true),
+                supervisor_pid: None,
             },
         )
         .unwrap();
@@ -148,6 +151,7 @@ mod tests {
         let json = r#"{"file":"/x/a.typ","pid":1,"url":"","started_unix":1}"#;
         let entry: PreviewEntry = serde_json::from_str(json).unwrap();
         assert_eq!(entry.partial_rendering, None);
+        assert_eq!(entry.supervisor_pid, None);
     }
 
     #[test]
