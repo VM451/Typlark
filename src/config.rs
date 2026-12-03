@@ -11,6 +11,7 @@ pub struct PreviewConfig {
     pub update_on_type: bool,
     pub syntax_only: bool,
     pub open_browser: bool,
+    pub partial_rendering: bool,
 }
 
 impl Default for PreviewConfig {
@@ -23,6 +24,8 @@ impl Default for PreviewConfig {
             update_on_type: true,
             syntax_only: false,
             open_browser: true,
+            // Render only the visible part of the document (less work per frame).
+            partial_rendering: true,
         }
     }
 }
@@ -90,6 +93,7 @@ mod tests {
     fn defaults_match_prd_with_decided_keystroke_on() {
         let c = PreviewConfig::default();
         assert!(c.enabled && c.update_on_save && c.update_on_type && c.open_browser);
+        assert!(c.partial_rendering);
         assert!(c.tinymist_path.is_empty() && !c.syntax_only);
     }
 

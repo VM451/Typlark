@@ -120,6 +120,7 @@ update_on_save = true   # refresh on save (via tinymist's file watcher)
 update_on_type = true   # keystroke-live; requires Zed autosave (see above)
 syntax_only = false     # unsupported by `tinymist preview`; warned + ignored
 open_browser = true     # open the browser automatically
+partial_rendering = true  # render only the visible part (smooth scrolling)
 ```
 
 Precedence: CLI flag > environment (`TYPLARK_TINYMIST_PATH`, `TYPLARK_OPENER`)
@@ -175,8 +176,8 @@ proofs; they skip gracefully when either is missing. Clippy denies
 `unwrap_used`/`expect_used` crate-wide — handle errors, don't unwrap them.
 
 Project layout: `src/` (CLI + supervisor), `tests/` (integration suite),
-`assets/readme/` (README visuals), `docs/` (decisions, acceptance evidence,
-build/smoke logs, upstream PR draft).
+`scripts/` (benchmark harness), `assets/readme/` (README visuals), `docs/`
+(decisions, acceptance evidence, build/smoke logs, upstream PR draft).
 
 ## Contributing
 

@@ -16,6 +16,7 @@ pub struct PreviewRequest {
     pub file: PathBuf,
     pub tinymist: PathBuf,
     pub open_browser: bool,
+    pub partial_rendering: bool,
 }
 
 /// Run a preview in the foreground until stopped or crashed (supervisor loop).
@@ -280,15 +281,36 @@ fn supervise_once(
     }
 }
 
+/// Argument vector for `tinymist preview`, factored out for testing.
+fn preview_argv(canonical: &str, partial_rendering: bool, verbose_upstream: bool) -> Vec<String> {
+    let mut args = vec![
+        "preview".to_string(),
+        canonical.to_string(),
+        "--no-open".to_string(),
+        "--partial-rendering".to_string(),
+        if partial_rendering {
+            "true".to_string()
+        } else {
+            "false".to_string()
+        },
+    ];
+    if verbose_upstream {
+        args.push("--verbose".to_string());
+    }
+    args
+}
+
 fn spawn_tinymist(req: &PreviewRequest, canonical: &str) -> Result<Child, TyplarkError> {
     // Note: `--no-open` always: Typlark opens the browser itself so E6 (opener
     // failure with URL) is detectable; tinymist's internal open is opaque.
     // `TYPLARK_VERBOSE_UPSTREAM=1` adds tinymist `--verbose` (per-compile log
     // lines; used by tests and debugging, off by default to keep task output quiet).
     let mut cmd = Command::new(&req.tinymist);
-    cmd.arg("preview").arg(canonical).arg("--no-open");
-    if std::env::var("TYPLARK_VERBOSE_UPSTREAM").is_ok() {
-        cmd.arg("--verbose");
+    // Partial rendering sends only the visible part of the document over the
+    // data plane, which keeps scroll frame rates up on long documents.
+    let verbose = std::env::var("TYPLARK_VERBOSE_UPSTREAM").is_ok();
+    for arg in preview_argv(canonical, req.partial_rendering, verbose) {
+        cmd.arg(arg);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::inherit())
@@ -467,6 +489,26 @@ mod tests {
             current,
         );
         assert_eq!(current.unwrap(), "http://127.0.0.1:23625/");
+    }
+
+    #[test]
+    fn spawn_args_carry_partial_rendering_flag() {
+        let on = super::preview_argv("/x/a.typ", true, false);
+        let off = super::preview_argv("/x/a.typ", false, false);
+        let verbose = super::preview_argv("/x/a.typ", true, true);
+        assert_eq!(
+            on,
+            vec![
+                "preview",
+                "/x/a.typ",
+                "--no-open",
+                "--partial-rendering",
+                "true"
+            ]
+        );
+        assert!(off.contains(&"false".to_string()));
+        assert!(verbose.contains(&"--verbose".to_string()));
+        assert!(!on.contains(&"--verbose".to_string()));
     }
 
     #[test]

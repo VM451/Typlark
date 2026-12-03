@@ -85,6 +85,7 @@ fn run(cli: Cli) -> Result<(), errors::TyplarkError> {
                 file,
                 tinymist,
                 open_browser: cfg.open_browser && !no_open,
+                partial_rendering: cfg.partial_rendering,
             })
         }
         Commands::Stop { file, all } => {
