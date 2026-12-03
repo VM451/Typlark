@@ -505,6 +505,75 @@ fn syntax_only_warns_and_ignores() {
     );
 }
 
+// A live preview started with a different partial_rendering setting is restarted.
+#[test]
+fn restarts_stale_preview_when_partial_rendering_differs() {
+    let tmp = TempDir::new().unwrap();
+    let _guard = Guard {
+        reg: tmp.path().join("reg"),
+    };
+    let doc = write_doc(tmp.path(), "a.typ", "= Hi\n");
+    let stub = write_stub(tmp.path());
+    let cfg = tmp.path().join("typlark.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "[preview]\ntinymist_path = \"{}\"\npartial_rendering = false\n",
+            stub.display()
+        ),
+    )
+    .unwrap();
+    let mut sp1 = spawn_preview(&doc, &tmp, &[("TYPLARK_CONFIG", cfg.to_str().unwrap())]);
+    wait_stdout(&mut sp1, "Preview at", Duration::from_secs(20));
+    let pid1 = parse_pid(&run_list(&tmp.path().join("reg")));
+
+    let mut sp2 = spawn_preview(
+        &doc,
+        &tmp,
+        &[("TYPLARK_TINYMIST_PATH", stub.to_str().unwrap())],
+    );
+    wait_stdout(&mut sp2, "Preview at", Duration::from_secs(20));
+    let list = run_list(&tmp.path().join("reg"));
+    let pid2 = parse_pid(&list);
+    assert_ne!(pid1, pid2, "preview was not restarted");
+    assert_eq!(list.lines().count(), 1, "list: {list}");
+    assert!(list.contains(&pid2.to_string()), "list: {list}");
+
+    let status1 = sp1.child.wait().unwrap();
+    assert!(status1.success(), "old supervisor should exit 0");
+
+    run_stop_all(&tmp.path().join("reg"));
+    let _ = sp2.child.wait();
+}
+
+// SIGTERM to typlark stops tinymist and removes the lock (no orphaned preview).
+#[test]
+fn sigterm_stops_child_and_removes_lock() {
+    let tmp = TempDir::new().unwrap();
+    let _guard = Guard {
+        reg: tmp.path().join("reg"),
+    };
+    let doc = write_doc(tmp.path(), "a.typ", "= Hi\n");
+    let stub = write_stub(tmp.path());
+    let mut sp = spawn_preview(
+        &doc,
+        &tmp,
+        &[("TYPLARK_TINYMIST_PATH", stub.to_str().unwrap())],
+    );
+    wait_stdout(&mut sp, "Preview at", Duration::from_secs(20));
+
+    Command::new("kill")
+        .args(["-TERM", &sp.child.id().to_string()])
+        .status()
+        .unwrap();
+    let status = sp.child.wait().unwrap();
+    assert!(status.success(), "supervisor should exit 0 on SIGTERM");
+    assert_eq!(
+        run_list(&tmp.path().join("reg")).trim(),
+        "No running previews."
+    );
+}
+
 // ---- real tinymist coverage (AC-03/04/05/10/33) ----
 
 fn find_real_tinymist() -> Option<PathBuf> {
