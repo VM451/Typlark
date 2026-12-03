@@ -574,6 +574,40 @@ fn sigterm_stops_child_and_removes_lock() {
     );
 }
 
+// Zed re-runs the task: SIGTERM to the old run plus an immediate respawn must
+// start a fresh preview, not falsely reuse the dying one.
+#[test]
+fn concurrent_sigterm_and_respawn_starts_fresh_preview() {
+    let tmp = TempDir::new().unwrap();
+    let _guard = Guard {
+        reg: tmp.path().join("reg"),
+    };
+    let doc = write_doc(tmp.path(), "a.typ", "= Hi\n");
+    let stub = write_stub(tmp.path());
+    let stub = stub.to_str().unwrap().to_string();
+    let mut sp1 = spawn_preview(&doc, &tmp, &[("TYPLARK_TINYMIST_PATH", &stub)]);
+    wait_stdout(&mut sp1, "Preview at", Duration::from_secs(20));
+    let pid1 = parse_pid(&run_list(&tmp.path().join("reg")));
+
+    Command::new("kill")
+        .args(["-TERM", &sp1.child.id().to_string()])
+        .status()
+        .unwrap();
+    let mut sp2 = spawn_preview(&doc, &tmp, &[("TYPLARK_TINYMIST_PATH", &stub)]);
+    wait_stdout(&mut sp2, "Preview at", Duration::from_secs(20));
+
+    let list = run_list(&tmp.path().join("reg"));
+    let pid2 = parse_pid(&list);
+    assert_ne!(pid1, pid2, "respawn reused the dying preview");
+    assert_eq!(list.lines().count(), 1, "list: {list}");
+
+    let status1 = sp1.child.wait().unwrap();
+    assert!(status1.success(), "old supervisor should exit 0 on SIGTERM");
+
+    run_stop_all(&tmp.path().join("reg"));
+    let _ = sp2.child.wait();
+}
+
 // ---- real tinymist coverage (AC-03/04/05/10/33) ----
 
 fn find_real_tinymist() -> Option<PathBuf> {
